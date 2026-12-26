@@ -1,0 +1,207 @@
+.directory .box-title {
+  margin: 0;
+}
+.directory .box-title button {
+  margin: 0;
+  min-height: 40px;
+  padding: 6px;
+}
+.dealer-banner {
+  background: linear-gradient(110deg, #ffe9d6, #ffd4ac);
+  border-radius: 20px;
+  padding: 26px 30px;
+}
+.directory .dealer-tools {
+  display: flex;
+  gap: 10px;
+  margin: 0;
+  align-items: center;
+}
+.dealer-tools input,
+.dealer-tools select {
+  background: white;
+  border: 1px solid var(--stroke);
+  border-radius: 12px;
+  font: inherit;
+  height: 46px;
+  padding: 0 14px;
+}
+.dealer-tools input:focus {
+  outline: 2px solid var(--rust);
+}
+.directory .dealer-tools button {
+  background: #ff7900;
+  padding: 0 20px;
+  font-weight: 650;
+}
+.directory .directory-row,
+.vehicle-row {
+  display: grid;
+  grid-template-columns: 2fr 1.35fr 1.35fr 1fr 1fr;
+  gap: 12px;
+  text-align: left;
+  align-items: center;
+  padding: 16px 0;
+  width: 100%;
+  border-radius: 0;
+  border-top: 1px solid var(--stroke);
+  font-size: 0.94em;
+  overflow-wrap: anywhere;
+}
+.directory .directory-labels {
+  font-size: 0.84em;
+  color: #68615e;
+  border: 0;
+  padding: 6px 0 14px;
+}
+button.directory-row > span:last-child,
+.dealer-summary button {
+  color: var(--rust);
+  font-weight: 600;
+}
+.dealer-name,
+.dealer-summary,
+.directory-pages {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  overflow-wrap: anywhere;
+}
+.dealer-initials {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  background: #ffebd7;
+  color: var(--rust);
+  font-weight: 700;
+  border-radius: 13px;
+  flex-shrink: 0;
+}
+.directory small,
+.directory dt {
+  display: block;
+  margin-top: 5px;
+  color: #69605a;
+  font-size: 0.9em;
+}
+.directory .state {
+  justify-self: start;
+  white-space: normal;
+}
+.directory :is(.AVAILABLE, .APPROVED) {
+  background: #e2f8e6;
+  color: #176331;
+}
+.directory :is(.AVAILABLE, .APPROVED):before {
+  background: #249347;
+}
+.directory :is(.DECLINED, .CHANGES_REQUIRED) {
+  background: #ffe7e3;
+  color: #9b3424;
+}
+.directory :is(.DECLINED, .CHANGES_REQUIRED):before {
+  background: #c84b28;
+}
+.directory :is(.DRAFT, .INACTIVE, .ARCHIVED) {
+  background: #f0efec;
+  color: #555;
+}
+.directory :is(.DRAFT, .INACTIVE, .ARCHIVED):before {
+  background: #888;
+}
+.dealer-summary {
+  flex-wrap: wrap;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--stroke);
+}
+.dealer-summary .dealer-name {
+  font-size: 1.15em;
+  margin-right: auto;
+}
+.directory dl {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px;
+  margin-bottom: 6px;
+}
+.directory dd {
+  margin: 4px 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.vehicle-row {
+  grid-template-columns: 1.4fr 1fr 1.6fr 1fr;
+  margin-top: 10px;
+}
+.directory-pages {
+  justify-content: center;
+  font-size: 14px;
+}
+.directory-pages button {
+  color: var(--rust);
+}
+.directory button:disabled {
+  cursor: default;
+}
+@media (max-width: 850px) {
+  .directory .directory-row,
+  .vehicle-row,
+  .directory dl {
+    grid-template-columns: 1fr 1fr;
+  }
+  .directory .directory-labels {
+    display: none;
+  }
+  .directory .directory-row .dealer-name,
+  .directory .directory-row > span:last-child {
+    grid-column: 1/-1;
+  }
+  .directory .directory-row:first-of-type {
+    border: 0;
+  }
+  .directory .dealer-tools {
+    flex-wrap: wrap;
+  }
+  .dealer-tools select {
+    width: 100%;
+  }
+  .dealer-banner {
+    padding: 20px;
+  }
+}
+@media (max-width: 1160px) {
+  .console:has(.directory) {
+    grid-template-rows: auto 1fr;
+  }
+}
+.vehicle-row.fleet-grid {
+  grid-template-columns: 1.4fr 0.85fr 1.3fr 1fr 1.6fr;
+}
+.fleet-owner button {
+  min-height: 28px;
+  justify-content: flex-start;
+  padding: 0;
+  text-align: left;
+  color: var(--rust);
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.directory .RENTED {
+  background: #eaf3ff;
+  color: #194b95;
+}
+.directory .RENTED:before {
+  background: #3273cf;
+}
+@media (max-width: 850px) {
+  .vehicle-row.fleet-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+  .fleet-owner {
+    grid-column: 1/-1;
+    background: #fff7ef;
+    border-radius: 10px;
+    padding: 8px 12px;
+  }
+}

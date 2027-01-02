@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react';
 import type { AdminSession } from './auth';
 import {
+  accountAction,
+  changeAccount,
+  StaleRequest,
   dealerPage,
   fleetPage,
   type Vehicle,
@@ -72,10 +75,124 @@ function VehicleInfo({ vehicle: v }: { vehicle: Vehicle }) {
     </>
   );
 }
+type AccessProps = {
+  session: AdminSession;
+  onSaved: (updated: Dealer) => void;
+};
+
+function AccountAccess({
+  dealer,
+  session,
+  onSaved,
+}: AccessProps & { dealer: Dealer }) {
+  const action = accountAction(dealer);
+  const [editing, setEditing] = useState<typeof action>();
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState('');
+  if (!action) return null;
+  async function save() {
+    if (busy || !reason.trim()) return;
+    setBusy(true);
+    try {
+      const updated = await changeAccount(session, dealer, reason);
+      onSaved(updated);
+      setReason('');
+      setEditing(undefined);
+      setFeedback(
+        updated.accountStatus === 'ACTIVE'
+          ? 'Dealer reactivated.'
+          : 'Dealer suspended.',
+      );
+    } catch (e) {
+      setFeedback(
+        e instanceof StaleRequest
+          ? 'Account changed. Refresh before trying again.'
+          : e instanceof Error
+            ? e.message
+            : 'Refresh to check the account.',
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+  const suspend = action === 'suspend';
+  const title = suspend ? 'Suspend dealer' : 'Reactivate dealer';
+  const style = suspend ? 'reject' : 'approve';
+  return (
+    <section className="account-access" aria-label="Account access">
+      {feedback && <p role="status">{feedback}</p>}
+      {editing !== action ? (
+        <div className="decisions">
+          <button
+            type="button"
+            className={style}
+            disabled={dealer.accountVersion == null}
+            onClick={() => {
+              setFeedback('');
+              setEditing(action);
+            }}
+          >
+            {title}
+          </button>
+        </div>
+      ) : (
+        <div className="decision">
+          <h3>{title}?</h3>
+          <p>
+            {suspend
+              ? 'Suspension hides the fleet and blocks new bookings. KYC approval stays unchanged.'
+              : 'Reactivation restores dealer access and makes eligible vehicles visible again.'}
+          </p>
+          <label htmlFor="account-reason">
+            Reason for {suspend ? 'suspension' : 'reactivation'}
+          </label>
+          <textarea
+            id="account-reason"
+            placeholder="This reason will be shared with the dealer"
+            value={reason}
+            disabled={busy}
+            onChange={(e) => setReason(e.target.value)}
+            maxLength={500}
+            rows={3}
+          />
+          <div className="decisions">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                setReason('');
+                setFeedback('');
+                setEditing(undefined);
+              }}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className={style}
+              onClick={save}
+              disabled={busy || !reason.trim()}
+            >
+              {busy
+                ? 'Saving…'
+                : suspend
+                  ? 'Confirm suspension'
+                  : 'Confirm reactivation'}
+            </button>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
 function Business({
   profile,
   view,
-}: {
+  session,
+  onSaved,
+}: AccessProps & {
   profile: Profile;
   view: (id: string) => void;
 }) {
@@ -116,6 +233,12 @@ function Business({
             </div>
           ))}
         </dl>
+        <AccountAccess
+          key={d.id}
+          dealer={d}
+          session={session}
+          onSaved={onSaved}
+        />
       </article>
       <article className="panel-box">
         <div className="box-title">
@@ -132,12 +255,19 @@ function Business({
   );
 }
 type Props = {
+  accessCount?: number;
   session: AdminSession;
   url: URL;
   go: (path: string) => void;
   view: (id: string) => void;
 };
-export default function Dealers({ session, url, go, view }: Props) {
+export default function Dealers({
+  session,
+  url,
+  go,
+  view,
+  accessCount,
+}: Props) {
   const id = url.pathname.split('/')[2];
   const query = url.searchParams;
   const fromFleet = id && query.get('from') === 'fleet';
@@ -193,7 +323,14 @@ export default function Dealers({ session, url, go, view }: Props) {
                 : go('/dashboard')
           }
         >
-          ← {fromFleet ? 'Fleet' : id ? 'Dealers' : 'Dashboard'}
+          ←{' '}
+          {fromFleet
+            ? 'Fleet'
+            : id && query.has('access')
+              ? 'Account requests'
+              : id
+                ? 'Dealers'
+                : 'Dashboard'}
         </button>
         <button onClick={() => refresh((x) => x + 1)}>Refresh ↻</button>
       </div>
@@ -206,6 +343,18 @@ export default function Dealers({ session, url, go, view }: Props) {
               (data ? ' · ' + total : '')}
         </p>
       </div>
+      {(!id ||
+        (data &&
+          'dealer' in data &&
+          data.dealer.accountStatus === 'SUSPENDED')) && (
+        <button
+          className="access-link"
+          onClick={() => go('/dealers?access=true')}
+        >
+          Reactivation & support requests{' '}
+          {accessCount != null && '· ' + accessCount} →
+        </button>
+      )}
       {!id && (
         <form
           className="dealer-tools"
@@ -247,13 +396,22 @@ export default function Dealers({ session, url, go, view }: Props) {
       ) : !data ? (
         <p role="status">Loading…</p>
       ) : 'dealer' in data ? (
-        <Business profile={data} view={view} />
+        <Business
+          profile={data}
+          view={view}
+          session={session}
+          onSaved={(dealer) =>
+            setData((current) =>
+              current === data ? { ...data, dealer } : current,
+            )
+          }
+        />
       ) : (
         <article className="panel-box">
           <div className="directory-row directory-labels">
             <span>Business</span>
             <span>Contact</span>
-            <span>KYC status</span>
+            <span>KYC / account</span>
             <span>Fleet</span>
           </div>
           {data.items.map((d) => (
@@ -267,7 +425,12 @@ export default function Dealers({ session, url, go, view }: Props) {
                 {d.contactName || '—'}
                 <small>{d.phone}</small>
               </span>
-              <Badge status={d.kyc} />
+              <span className="dealer-status">
+                <Badge status={d.kyc} />
+                {d.accountStatus === 'SUSPENDED' && (
+                  <Badge status="SUSPENDED" />
+                )}
+              </span>
               <span>
                 {d.vehicles} {d.vehicles === 1 ? 'vehicle' : 'vehicles'}
               </span>

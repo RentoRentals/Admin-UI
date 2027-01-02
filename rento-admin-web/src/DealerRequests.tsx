@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { AdminSession } from './auth';
 import {
   actions,
+  actionsFor,
   decide,
   filters,
   getRequest,
@@ -206,7 +207,12 @@ function Queue({
         </div>
       )}
       {error ? (
-        <div role="alert">{error}</div>
+        <div role="alert">
+          {error}{' '}
+          <button className="bordered" onClick={refresh}>
+            Retry
+          </button>
+        </div>
       ) : !data ? (
         <p role="status">Loading requests…</p>
       ) : !data.items.length ? (
@@ -296,28 +302,33 @@ function History({ item }: { item: Application }) {
     REVIEW_STARTED: 'Review started',
     CHANGES_REQUESTED: 'Changes requested',
   };
+  const history = item.reviewHistory.map((event, index) => ({
+    ...event,
+    label:
+      event.decision === 'CHANGES_REQUESTED' &&
+      item.reviewHistory[index - 1]?.decision === 'REJECTED'
+        ? 'Reopened for corrections'
+        : (events[event.decision] ?? event.decision),
+  }));
   return (
     <aside className="timeline">
       <h2>Decision history</h2>
       {!item.reviewHistory.length && <p>No decisions recorded.</p>}
       <ol>
-        {item.reviewHistory
-          .slice()
-          .reverse()
-          .map((event, index) => (
-            <li key={index}>
-              <strong>{events[event.decision] ?? event.decision}</strong>
-              <small>{eventTime(event.occurredAt)} IST</small>
-              {event.reason && <p>{event.reason}</p>}
-              {!!event.requestedChanges?.length && (
-                <ul>
-                  {event.requestedChanges.map((change, i) => (
-                    <li key={i}>{change}</li>
-                  ))}
-                </ul>
-              )}
-            </li>
-          ))}
+        {history.reverse().map((event, index) => (
+          <li key={index}>
+            <strong>{event.label}</strong>
+            <small>{eventTime(event.occurredAt)} IST</small>
+            {event.reason && <p>{event.reason}</p>}
+            {!!event.requestedChanges?.length && (
+              <ul>
+                {event.requestedChanges.map((change, i) => (
+                  <li key={i}>{change}</li>
+                ))}
+              </ul>
+            )}
+          </li>
+        ))}
       </ol>
     </aside>
   );
@@ -373,6 +384,7 @@ function Review({
       const result = {
         approve: 'Approved',
         reject: 'Declined',
+        reopen: 'Reopened',
         'request-changes': 'Requested changes for',
       };
       close(result[action] + ' ' + item.businessName + '.');
@@ -387,12 +399,12 @@ function Review({
     }
   }
   const address = item?.address;
-  const reviewable =
-    item?.status === 'SUBMITTED' || item?.status === 'UNDER_REVIEW';
+  const available = actionsFor(item?.status ?? '');
+  const corrections = action === 'request-changes' || action === 'reopen';
   const valid =
     action === 'approve' ||
     (reason.trim() &&
-      (action !== 'request-changes' ||
+      (!corrections ||
         (changes.trim() &&
           changes.split('\n').every((line) => line.trim().length <= 500))));
   return (
@@ -403,7 +415,19 @@ function Review({
       <h1>{item?.businessName || 'Dealer details'}</h1>
       {warning && <div role="alert">{warning}</div>}
       {error ? (
-        <div role="alert">{error}</div>
+        <div role="alert">
+          {error}{' '}
+          <button
+            className="bordered"
+            onClick={() => {
+              setError('');
+              setItem(undefined);
+              setRevision((n) => n + 1);
+            }}
+          >
+            Retry
+          </button>
+        </div>
       ) : !item ? (
         <p role="status">Loading details…</p>
       ) : (
@@ -475,11 +499,11 @@ function Review({
               ) : (
                 <p>No documents available.</p>
               )}
-              {!reviewable ? (
+              {!available.length ? (
                 <p className="readonly">Read-only request</p>
               ) : !action ? (
                 <div className="decisions">
-                  {(Object.keys(actions) as Action[]).map((key) => (
+                  {available.map((key) => (
                     <button
                       key={key}
                       className={key}
@@ -496,12 +520,20 @@ function Review({
                       ? 'Approve this dealer?'
                       : action === 'reject'
                         ? 'Decline this request?'
-                        : 'Request changes'}
+                        : action === 'reopen'
+                          ? 'Reopen this application?'
+                          : 'Request changes'}
                   </h3>
                   {action === 'approve' ? (
                     <p>Approval activates this dealer.</p>
                   ) : (
                     <>
+                      {action === 'reopen' && (
+                        <p>
+                          The dealer can edit and resubmit. Approval still
+                          requires a new review.
+                        </p>
+                      )}
                       <label htmlFor="reason">Reason</label>
                       <textarea
                         id="reason"
@@ -511,7 +543,7 @@ function Review({
                         value={reason}
                         onChange={(e) => setReason(e.target.value)}
                       />
-                      {action === 'request-changes' && (
+                      {corrections && (
                         <>
                           <label htmlFor="changes">
                             What should the dealer correct?
@@ -543,7 +575,9 @@ function Review({
                           ? 'Confirm approval'
                           : action === 'reject'
                             ? 'Confirm decline'
-                            : 'Send changes'}
+                            : action === 'reopen'
+                              ? 'Confirm reopen'
+                              : 'Send changes'}
                     </button>
                   </div>
                 </form>

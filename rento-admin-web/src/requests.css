@@ -194,6 +194,7 @@
 .decisions button {
   min-height: 46px;
 }
+.decisions .reopen,
 .decisions .approve {
   background: var(--accent);
   border-color: transparent;
@@ -209,6 +210,7 @@
 .decisions button:hover:not(:disabled) {
   background-color: #efeeeb;
 }
+.decisions .reopen:hover:not(:disabled),
 .decisions .approve:hover:not(:disabled) {
   background: #ff832d;
 }

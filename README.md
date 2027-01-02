@@ -11,7 +11,7 @@ Open the Codespace root pom.xml in IntelliJ to import the Maven reactor. It uses
 
 ## Start locally
 
-Use PostgreSQL at `127.0.0.1:5432/rento`. Flyway auto-run is disabled. Apply only missing migrations from each module’s `src/main/resources/db/migration` in numerical order with the matching schema on the search path. Dealer needs V1–V8, Admin V1 and Auth V1–V3. Default logins are `rento_dealer`, `rento_admin` and `rento_auth`. Override with `RENTO_DATABASE_URL` and the corresponding `RENTO_<DEALER|ADMIN|AUTH>_DB_USERNAME` and `_DB_PASSWORD` variables.
+Use PostgreSQL at `127.0.0.1:5432/rento`. Flyway auto-run is disabled. Apply only missing migrations from each module’s `src/main/resources/db/migration` in numerical order with the matching schema on the search path. Dealer needs V1–V15, Admin V1 and Auth V1–V3. Default logins are `rento_dealer`, `rento_admin` and `rento_auth`. Override with `RENTO_DATABASE_URL` and the corresponding `RENTO_<DEALER|ADMIN|AUTH>_DB_USERNAME` and `_DB_PASSWORD` variables.
 
 For Android, run `./run-local.sh --auth` from this directory or start Auth, Dealer and Admin with their shared IntelliJ configurations. Use one method at a time. All three use the `local` profile. The launcher packages with JDK 25 and Maven, skips tests and stops all three on Ctrl+C.
 

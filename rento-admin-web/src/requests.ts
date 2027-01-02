@@ -11,11 +11,13 @@ export const actions = {
   approve: 'Approve',
   'request-changes': 'Request changes',
   reject: 'Decline',
+  reopen: 'Reopen application',
 };
 const outcomes = {
   approve: 'APPROVED',
   'request-changes': 'CHANGES_REQUESTED',
   reject: 'REJECTED',
+  reopen: 'CHANGES_REQUESTED',
 };
 export const filters = { 'needs-review': 'Needs review', all: 'All requests' };
 export type Filter = keyof typeof filters;
@@ -23,6 +25,10 @@ export type Status = keyof typeof labels;
 export const pending = (status: string) =>
   status === 'SUBMITTED' || status === 'UNDER_REVIEW';
 export type Action = keyof typeof actions;
+export function actionsFor(status: string): Action[] {
+  if (status === 'REJECTED') return ['reopen'];
+  return pending(status) ? ['approve', 'request-changes', 'reject'] : [];
+}
 export type Application = {
   id: string;
   version: number;
@@ -304,21 +310,23 @@ export async function decide(
 ) {
   const body = decisionBody(action, reason, changes);
   const path = '/' + encodeURIComponent(viewed.id) + '/';
-  // The API exposes version on reads but does not accept a version precondition.
+  if (!actionsFor(viewed.status).includes(action)) throw new StaleRequest();
   let current = await getRequest(session, viewed.id);
   if (current.version !== viewed.version || current.status !== viewed.status)
     throw new StaleRequest();
   if (current.status === 'SUBMITTED') {
     current = await call<Application>(session, path + 'start-review', {
+      body: { version: viewed.version },
       key: crypto.randomUUID(),
     });
     if (current?.id !== viewed.id || current.version !== viewed.version + 1)
       throw new StaleRequest();
   }
-  if (current.status !== 'UNDER_REVIEW') throw new StaleRequest();
+  const required = action === 'reopen' ? 'REJECTED' : 'UNDER_REVIEW';
+  if (current.status !== required) throw new StaleRequest();
   const result = await call<Application>(session, path + action, {
     key: crypto.randomUUID(),
-    body,
+    body: { ...body, version: current.version },
   });
   if (
     result?.id !== viewed.id ||
@@ -370,6 +378,7 @@ export type Dealer = {
   postalCode?: string;
   branch?: string;
   accountStatus?: string;
+  accountVersion?: number;
   kyc: string;
   vehicles: number;
 };
@@ -387,6 +396,102 @@ export type Vehicle = {
 };
 export type Directory = { items: Dealer[]; totalItems: number };
 export type Profile = { dealer: Dealer; fleet: Vehicle[] };
+export function accountAction(dealer: Dealer) {
+  if (dealer.kyc !== 'APPROVED') return;
+  if (dealer.accountStatus === 'ACTIVE') return 'suspend';
+  if (dealer.accountStatus === 'SUSPENDED') return 'reactivate';
+}
+
+export async function changeAccount(
+  session: AdminSession,
+  dealer: Dealer,
+  reason: string,
+) {
+  const action = accountAction(dealer);
+  const version = dealer.accountVersion;
+  if (!action || version == null || !Number.isInteger(version))
+    throw new StaleRequest();
+  if (!reason.trim() || reason.length > 500)
+    throw new Error('Enter a reason of up to 500 characters.');
+  const updated = await call<Dealer>(
+    session,
+    '/directory/' + encodeURIComponent(dealer.id) + '/' + action,
+    {
+      key: crypto.randomUUID(),
+      body: { version, reason: reason.trim() },
+    },
+  );
+  if (
+    updated?.id !== dealer.id ||
+    updated.accountVersion !== version + 1 ||
+    updated.kyc !== 'APPROVED' ||
+    updated.accountStatus !== (action === 'suspend' ? 'SUSPENDED' : 'ACTIVE')
+  ) {
+    throw new StaleRequest();
+  }
+  return updated;
+}
+
+export type AccessRequest = {
+  id: string;
+  dealerId: string;
+  businessName: string;
+  message: string;
+  submittedAt: string;
+  kind: 'REACTIVATION' | 'SUPPORT';
+  suspensionReason?: string;
+};
+export function accessQueue(
+  session: AdminSession,
+  page: number,
+  signal?: AbortSignal,
+  size = 10,
+) {
+  return call<{ items: AccessRequest[]; totalItems: number }>(
+    session,
+    '/directory/access-requests?page=' + page + '&size=' + size,
+    { signal },
+  );
+}
+export async function resolveAccess(
+  session: AdminSession,
+  request: AccessRequest,
+  action: 'approve' | 'reject' | 'reply',
+  input: string,
+) {
+  const reason = input.trim();
+  if (!reason || input.length > 500)
+    throw new Error('Enter a response of up to 500 characters.');
+  if ((request.kind === 'SUPPORT') !== (action === 'reply'))
+    throw new StaleRequest();
+  const result = await call<{
+    status: string;
+    reactivation?: { id: string; status: string };
+    support?: { id: string; status: string };
+  }>(
+    session,
+    '/directory/' +
+      encodeURIComponent(request.dealerId) +
+      '/access-requests/' +
+      encodeURIComponent(request.id) +
+      '/' +
+      action,
+    { key: crypto.randomUUID(), body: { reason } },
+  );
+  if (action === 'approve') {
+    if (result?.status !== 'ACTIVE') throw new StaleRequest();
+  } else {
+    const record = action === 'reply' ? result?.support : result?.reactivation;
+    if (
+      (result?.status !== 'SUSPENDED' &&
+        !(action === 'reply' && result?.status === 'ACTIVE')) ||
+      record?.id !== request.id ||
+      record.status !== (action === 'reply' ? 'ANSWERED' : 'REJECTED')
+    )
+      throw new StaleRequest();
+  }
+}
+
 export function dealerPage(
   session: AdminSession,
   id: string | undefined,
@@ -425,8 +530,9 @@ export async function fleetPage(
   search: string,
   status: string,
   signal: AbortSignal,
+  size = 10,
 ) {
-  const query = new URLSearchParams({ page: String(page), size: '10' });
+  const query = new URLSearchParams({ page: String(page), size: String(size) });
   if (search) query.set('search', search);
   if (status) query.set('status', status);
   const result = await call<FleetResult>(session, '/directory/fleet?' + query, {
@@ -446,4 +552,21 @@ export async function fleetPage(
   )
     throw new Error('Unexpected fleet response. Refresh to try again.');
   return result;
+}
+
+export async function fleetSummary(session: AdminSession, signal: AbortSignal) {
+  return Promise.all(
+    [
+      '',
+      'AVAILABLE',
+      'RENTED',
+      'MAINTENANCE',
+      'DRAFT',
+      'INACTIVE',
+      'ARCHIVED',
+    ].map(async (status) => {
+      const { totalItems } = await fleetPage(session, 0, '', status, signal, 1);
+      return { status, totalItems };
+    }),
+  );
 }

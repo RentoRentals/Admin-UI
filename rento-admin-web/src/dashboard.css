@@ -512,3 +512,8 @@
     padding: 6px;
   }
 }
+
+.console dialog .account-close {
+  background: white;
+  border: 1px solid #ebded4;
+}

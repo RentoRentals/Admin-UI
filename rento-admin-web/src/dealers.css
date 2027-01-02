@@ -96,11 +96,16 @@ button.directory-row > span:last-child,
 .directory :is(.AVAILABLE, .APPROVED):before {
   background: #249347;
 }
-.directory :is(.DECLINED, .CHANGES_REQUIRED) {
+.dealer-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.directory :is(.DECLINED, .CHANGES_REQUIRED, .SUSPENDED) {
   background: #ffe7e3;
   color: #9b3424;
 }
-.directory :is(.DECLINED, .CHANGES_REQUIRED):before {
+.directory :is(.DECLINED, .CHANGES_REQUIRED, .SUSPENDED):before {
   background: #c84b28;
 }
 .directory :is(.DRAFT, .INACTIVE, .ARCHIVED) {
@@ -204,4 +209,51 @@ button.directory-row > span:last-child,
     border-radius: 10px;
     padding: 8px 12px;
   }
+}
+.account-access {
+  border-top: 1px solid var(--stroke);
+  margin-top: 18px;
+  padding-top: 16px;
+}
+.account-access .decision {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.account-access .decision > * {
+  margin: 0;
+  min-width: 0;
+}
+.account-access [role='status'] {
+  color: var(--rust);
+  background: #fff3e8;
+  padding: 12px;
+  border-radius: 10px;
+  margin: 0 0 14px;
+}
+.account-access button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.directory .access-link {
+  background: #fff0df;
+  color: var(--rust);
+  padding: 12px 16px;
+  justify-self: start;
+  height: auto;
+  white-space: normal;
+}
+.access-review {
+  overflow-wrap: anywhere;
+}
+.access-review .box-title {
+  flex-wrap: wrap;
+}
+.access-review blockquote {
+  white-space: pre-wrap;
+  border-left: 3px solid #ff7900;
+  padding: 12px 16px;
+  margin: 14px 0;
+  background: #fff6ef;
 }

@@ -1,12 +1,18 @@
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  accountAction,
+  accessQueue,
+  resolveAccess,
+  changeAccount,
+  actionsFor,
   decide,
   decisionBody,
   listRequests,
   lastUpdate,
   pendingCount,
   overview,
+  fleetSummary,
   dealerPage,
   fleetPage,
   queuePage,
@@ -85,6 +91,56 @@ test('a stale version stops the operation before any mutation', async () => {
     ['GET'],
   );
 });
+test('review and decision each send the version they act on', async () => {
+  const approved = { ...reviewing, status: 'APPROVED', version: 6 };
+  const calls = respond(submitted, reviewing, approved);
+  await decide(session, submitted, 'approve', '', '');
+  assert.equal(JSON.parse(calls[1].body).version, submitted.version);
+  assert.equal(JSON.parse(calls[2].body).version, reviewing.version);
+});
+
+test('reopening a decline requires corrections and sends the reviewed version directly', async () => {
+  const declined = { ...submitted, status: 'REJECTED' };
+  const reopened = { ...declined, status: 'CHANGES_REQUESTED', version: 5 };
+  assert.deepEqual(actionsFor('REJECTED'), ['reopen']);
+  assert.deepEqual(actionsFor('CHANGES_REQUESTED'), []);
+  assert.throws(() => decisionBody('reopen', 'Check', ' '));
+  const calls = respond(declined, reopened);
+  assert.deepEqual(
+    await decide(session, declined, 'reopen', ' Fix ', ' Address '),
+    reopened,
+  );
+  assert.equal(calls.length, 2);
+  assert.ok(calls[1].url.endsWith('/dealer-1/reopen'));
+  assert.ok(calls[1].headers.get('Idempotency-Key'));
+  assert.deepEqual(JSON.parse(calls[1].body), {
+    version: 4,
+    reason: 'Fix',
+    requestedChanges: ['Address'],
+  });
+});
+
+test('reopen refuses other states and handles a concurrent change', async () => {
+  const declined = { ...submitted, status: 'REJECTED' };
+  const calls = respond(declined, 412);
+  for (const status of [
+    'SUBMITTED',
+    'UNDER_REVIEW',
+    'APPROVED',
+    'CHANGES_REQUESTED',
+  ]) {
+    await assert.rejects(
+      decide(session, { ...submitted, status }, 'reopen', 'Check', 'Address'),
+      StaleRequest,
+    );
+  }
+  assert.equal(calls.length, 0);
+  await assert.rejects(
+    decide(session, declined, 'reopen', 'Check', 'Address'),
+    StaleRequest,
+  );
+});
+
 test('a review conflict prevents a follow-up decision', async () => {
   const calls = respond(submitted, 409);
   await assert.rejects(
@@ -251,6 +307,61 @@ test('dealer search and fleet pagination use the authenticated admin routes', as
   );
 });
 
+test('account controls are limited to approved dealers with a known account status', () => {
+  const dealer = { kyc: 'APPROVED', accountStatus: 'ACTIVE' };
+  assert.equal(accountAction(dealer), 'suspend');
+  assert.equal(
+    accountAction({ ...dealer, accountStatus: 'SUSPENDED' }),
+    'reactivate',
+  );
+  assert.equal(
+    accountAction({ ...dealer, accountStatus: undefined }),
+    undefined,
+  );
+  for (const kyc of [
+    'DRAFT',
+    'KYC_IN_PROGRESS',
+    'KYC_SUBMITTED',
+    'UNDER_REVIEW',
+    'CHANGES_REQUIRED',
+    'DECLINED',
+  ]) {
+    assert.equal(accountAction({ ...dealer, kyc }), undefined);
+  }
+});
+
+test('account changes send the viewed version and only accept confirmed results', async () => {
+  const dealer = {
+    id: 'one',
+    kyc: 'APPROVED',
+    accountStatus: 'ACTIVE',
+    accountVersion: 2,
+  };
+  const suspended = {
+    ...dealer,
+    accountStatus: 'SUSPENDED',
+    accountVersion: 3,
+  };
+  const restored = { ...dealer, accountVersion: 4 };
+  const calls = respond(suspended, restored, 412, 403, dealer);
+  await assert.rejects(changeAccount(session, dealer, ' '));
+  assert.deepEqual(await changeAccount(session, dealer, ' Check '), suspended);
+  assert.deepEqual(
+    await changeAccount(session, suspended, 'Verified'),
+    restored,
+  );
+  assert.ok(calls[0].url.endsWith('/directory/one/suspend'));
+  assert.ok(calls[1].url.endsWith('/directory/one/reactivate'));
+  assert.ok(calls[0].headers.get('Idempotency-Key'));
+  assert.deepEqual(JSON.parse(calls[0].body), { version: 2, reason: 'Check' });
+  await assert.rejects(changeAccount(session, dealer, 'Check'), StaleRequest);
+  await assert.rejects(
+    changeAccount(session, dealer, 'Check'),
+    /Access denied/,
+  );
+  await assert.rejects(changeAccount(session, dealer, 'Check'), StaleRequest);
+});
+
 test('fleet search preserves dealer links, pagination and status filters', async () => {
   const vehicle = {
     id: 'one',
@@ -274,4 +385,56 @@ test('fleet search preserves dealer links, pagination and status filters', async
     /Unexpected fleet/,
   );
   await assert.rejects(fleetPage(session, 0, '', '', signal), /Access denied/);
+});
+
+test('account queue verifies the reviewed request, response and resulting account state', async () => {
+  const item = { dealerId: 'id', id: 'one', kind: 'REACTIVATION' };
+  const calls = respond(
+    { items: [item], totalItems: 1 },
+    { status: 'SUSPENDED', reactivation: { id: 'other', status: 'REJECTED' } },
+    { status: 'ACTIVE' },
+    409,
+  );
+  assert.equal((await accessQueue(session, 0)).totalItems, 1);
+  await assert.rejects(resolveAccess(session, item, 'approve', ' '));
+  await assert.rejects(
+    resolveAccess(session, item, 'reply', 'Test'),
+    StaleRequest,
+  );
+  await assert.rejects(
+    resolveAccess(session, item, 'reject', 'Reason'),
+    StaleRequest,
+  );
+  await resolveAccess(session, item, 'approve', 'Verified');
+  assert.ok(calls[2].url.endsWith('/directory/id/access-requests/one/approve'));
+  await assert.rejects(
+    resolveAccess(session, item, 'approve', 'Retry'),
+    StaleRequest,
+  );
+});
+
+test('support replies accept an active dealer only with matching confirmation', async () => {
+  const item = { dealerId: 'id', id: 'one', kind: 'SUPPORT' };
+  respond(
+    { status: 'ACTIVE', support: { id: 'one', status: 'ANSWERED' } },
+    { status: 'ACTIVE', support: { id: 'other', status: 'ANSWERED' } },
+  );
+  await resolveAccess(session, item, 'reply', 'Check Fleet');
+  await assert.rejects(
+    resolveAccess(session, item, 'reply', 'Check Fleet'),
+    StaleRequest,
+  );
+});
+
+test('fleet summary uses filtered totals, including zero rentals', async () => {
+  const calls = respond(
+    ...[26, 12, 0, 2, 10, 1, 1].map((totalItems) => ({ totalItems, items: [] })),
+  );
+  const result = await fleetSummary(session, new AbortController().signal);
+  assert.deepEqual(
+    result.map((x) => x.totalItems),
+    [26, 12, 0, 2, 10, 1, 1],
+  );
+  assert.ok(calls.every((x) => x.url.includes('size=1')));
+  assert.ok(calls[2].url.endsWith('status=RENTED'));
 });

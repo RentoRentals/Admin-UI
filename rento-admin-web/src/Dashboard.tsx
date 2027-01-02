@@ -1,7 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import type { AdminSession } from './auth';
-import { overview, labels, submittedAt, type Status } from './requests';
+import {
+  accessQueue,
+  overview,
+  fleetSummary,
+  labels,
+  submittedAt,
+  type Status,
+} from './requests';
 import './dashboard.css';
+import AccessQueue from './AccessQueue';
 import Dealers, { Fleet } from './Dealers';
 
 const paths = {
@@ -46,13 +54,7 @@ const nav: [SymbolName, string][] = [
   ['kyc', 'KYC & Approvals'],
   ['store', 'Dealers'],
   ['car', 'Fleet'],
-  ['calendar', 'Bookings'],
-  ['users', 'Customers'],
-  ['wallet', 'Transactions'],
-  ['report', 'Reports'],
-  ['support', 'Support'],
-  ['file', 'Audit Logs'],
-  ['settings', 'Settings'],
+  ['support', 'Account requests'],
 ];
 const colors: Record<Status, string> = {
   APPROVED: '#26a755',
@@ -83,16 +85,57 @@ export default function Dashboard({
   all,
   view,
 }: Props) {
+  const access = url.pathname === '/dealers' && url.searchParams.has('access');
+  const home =
+    !access &&
+    !url.pathname.startsWith('/dealers') &&
+    url.pathname !== '/fleet';
+  const [vehicles, setVehicles] =
+    useState<Awaited<ReturnType<typeof fleetSummary>>>();
   const fleet = url.pathname === '/fleet';
   const directory =
     url.pathname === '/dealers' || url.pathname.startsWith('/dealers/');
   const [data, setData] = useState<Awaited<ReturnType<typeof overview>>>();
   const [error, setError] = useState('');
   const [revision, reload] = useState(0);
-  const [feature, setFeature] = useState('');
+  const [accessCount, setAccessCount] = useState<number | null>();
+  const [changed, notify] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    const check = () =>
+      accessQueue(session, 0, controller.signal, 1)
+        .then((data) => {
+          if (!controller.signal.aborted) setAccessCount(data.totalItems);
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setAccessCount(null);
+        });
+    check();
+    const timer = setInterval(check, 30000);
+    return () => {
+      controller.abort();
+      clearInterval(timer);
+    };
+  }, [session, url.href, changed, revision]);
+  const [fleetFailed, setFleetFailed] = useState(false);
+  useEffect(() => {
+    if (!home) return;
+    const c = new AbortController();
+    setFleetFailed(false);
+    setVehicles(undefined);
+    fleetSummary(session, c.signal)
+      .then((rows) => {
+        if (!c.signal.aborted) setVehicles(rows);
+      })
+      .catch(() => {
+        if (!c.signal.aborted) setFleetFailed(true);
+      });
+    return () => c.abort();
+  }, [session, home, revision]);
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const controller = new AbortController();
+    if (!home) return;
     setError('');
     setData(undefined);
     overview(session, controller.signal)
@@ -106,11 +149,8 @@ export default function Dashboard({
           );
       });
     return () => controller.abort();
-  }, [session, revision]);
-  function later(name: string) {
-    setFeature(name);
-    dialog.current?.showModal();
-  }
+  }, [session, revision, home]);
+  const accountRequests = () => go('/dealers?access=true');
   const hour = new Date().getHours();
   const stats: [SymbolName, string, number | undefined, () => void][] = [
     [
@@ -146,7 +186,14 @@ export default function Dashboard({
             <button
               key={icon}
               aria-current={
-                icon === (fleet ? 'car' : directory ? 'store' : 'home')
+                icon ===
+                (access
+                  ? 'support'
+                  : fleet
+                    ? 'car'
+                    : directory
+                      ? 'store'
+                      : 'home')
                   ? 'page'
                   : undefined
               }
@@ -162,24 +209,38 @@ export default function Dashboard({
                       ? () => go('/dealers')
                       : icon === 'car'
                         ? () => go('/fleet')
-                        : () => later(label)
+                        : accountRequests
               }
             >
               <Glyph name={icon} />
               {label}
+              {icon === 'support' && !!accessCount && (
+                <b title="Pending account requests">{accessCount}</b>
+              )}
               {icon === 'kyc' && data && <b>{data.pending}</b>}
             </button>
           ))}
         </nav>
-        <button className="console-exit" disabled={busy} onClick={signOut}>
+        <button
+          className="console-exit"
+          disabled={busy}
+          onClick={() => dialog.current?.showModal()}
+        >
           <Glyph name="exit" />
           Sign out
         </button>
       </aside>
       {fleet ? (
         <Fleet key={url.href} session={session} url={url} go={go} />
+      ) : url.pathname === '/dealers' && url.searchParams.has('access') ? (
+        <AccessQueue
+          session={session}
+          go={go}
+          changed={() => notify((n) => n + 1)}
+        />
       ) : directory ? (
         <Dealers
+          accessCount={accessCount ?? undefined}
           key={url.href}
           session={session}
           url={url}
@@ -195,7 +256,7 @@ export default function Dashboard({
                 {hour < 12 ? 'morning' : hour < 17 ? 'afternoon' : 'evening'},
                 Admin 👋
               </h1>
-              <p>Here’s a quick view of Rento today.</p>
+              <p>Dealer applications, account requests and fleet status.</p>
             </div>
             <button
               aria-label="Refresh dashboard"
@@ -215,7 +276,7 @@ export default function Dashboard({
             <button
               className="avatar"
               aria-label="Account"
-              onClick={() => later('Account')}
+              onClick={() => dialog.current?.showModal()}
             >
               {email[0]?.toUpperCase() || 'A'}
             </button>
@@ -290,24 +351,20 @@ export default function Dashboard({
                 {data?.pending === 0 ? 'All caught up' : 'KYC requests pending'}
                 <span>Review requests →</span>
               </button>
-              {(
-                [
-                  ['file', 'Expiring documents'],
-                  ['support', 'Support tickets'],
-                ] as const
-              ).map(([icon, label]) => (
-                <button
-                  key={icon}
-                  className="task"
-                  onClick={() => later(label)}
-                >
+              {accessCount === null ? (
+                <div role="alert" className="console-error">
+                  Account requests unavailable.
+                  <button onClick={() => notify((n) => n + 1)}>Retry</button>
+                </div>
+              ) : (
+                <button className="task" onClick={accountRequests}>
                   <span className="tile-icon">
-                    <Glyph name={icon} />
+                    <Glyph name="support" />
                   </span>
-                  {label}
-                  <span>Coming soon →</span>
+                  <b>{accessCount ?? '…'}</b>Reactivation and support
+                  <span>View queue →</span>
                 </button>
-              ))}
+              )}
             </article>
           </div>
           <div className="console-row lower">
@@ -354,44 +411,59 @@ export default function Dashboard({
             </article>
             <article className="panel-box">
               <div className="box-title">
-                <h2>Operations</h2>
+                <h2>Fleet status</h2>
+                <button onClick={() => go('/fleet')}>View fleet →</button>
               </div>
-              {(
-                [
-                  ['car', 'Fleet status'],
-                  ['calendar', 'Booking activity'],
-                  ['users', 'Customers'],
-                ] as const
-              ).map(([icon, label]) => (
-                <button
-                  key={icon}
-                  className="task"
-                  onClick={() => (icon === 'car' ? go('/fleet') : later(label))}
-                >
-                  <span className="tile-icon">
-                    <Glyph name={icon} />
-                  </span>
-                  {label}
-                  <span>{icon === 'car' ? 'View fleet' : 'Coming soon'} →</span>
-                </button>
-              ))}
+              {fleetFailed ? (
+                <div role="alert" className="console-error">
+                  Fleet unavailable.
+                  <button onClick={() => reload((n) => n + 1)}>Retry</button>
+                </div>
+              ) : !vehicles ? (
+                <p role="status">Loading fleet…</p>
+              ) : vehicles[0].totalItems === 0 ? (
+                <p role="status">No vehicles yet.</p>
+              ) : (
+                vehicles
+                  .filter(
+                    (row) =>
+                      row.totalItems > 0 ||
+                      !['ARCHIVED', 'INACTIVE', 'DRAFT'].includes(row.status),
+                  )
+                  .map(({ status, totalItems }) => (
+                    <button
+                      key={status}
+                      className="task"
+                      onClick={() =>
+                        go(status ? '/fleet?status=' + status : '/fleet')
+                      }
+                    >
+                      <span className="tile-icon">
+                        <Glyph name="car" />
+                      </span>
+                      {status
+                        ? status[0] + status.slice(1).toLowerCase()
+                        : 'All vehicles'}
+                      <span>{totalItems.toLocaleString('en-IN')} →</span>
+                    </button>
+                  ))
+              )}
             </article>
           </div>
         </div>
       )}
       <dialog ref={dialog} aria-labelledby="feature-title">
-        <h2 id="feature-title">{feature}</h2>
-        <p>
-          {feature === 'Account'
-            ? email
-            : 'Coming soon. This section will be available in a future update.'}
-        </p>
-        {feature === 'Account' && (
-          <button disabled={busy} onClick={signOut}>
-            Sign out
-          </button>
-        )}
-        <button onClick={() => dialog.current?.close()}>Close</button>
+        <h2 id="feature-title">Admin account</h2>
+        <p>{email}</p>
+        <button disabled={busy} onClick={signOut}>
+          Sign out
+        </button>
+        <button
+          className="account-close"
+          onClick={() => dialog.current?.close()}
+        >
+          Close
+        </button>
       </dialog>
     </div>
   );
